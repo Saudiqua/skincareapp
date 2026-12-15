@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import CameraCapture from "@/components/CameraCapture";
+import { cameraSupported } from "@/lib/camera";
 import { fileToResizedBase64 } from "@/lib/image";
 import type { SkinAnalysis } from "@/lib/analysis-schema";
 import type { Recommendation, RoutineStep } from "@/lib/recommend";
@@ -35,6 +37,11 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [canUseCamera, setCanUseCamera] = useState(false);
+
+  // Checked after mount, because the server render has no navigator.
+  useEffect(() => setCanUseCamera(cameraSupported(navigator)), []);
 
   function onPick(f: File | null) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -71,7 +78,7 @@ export default function Home() {
     <main>
       <h1>Find your everyday routine</h1>
       <p className="lede">
-        Upload a clear selfie in natural light. We describe what we can see and suggest a simple routine featuring Aloe &amp;
+        Take or upload a clear selfie in natural light. We describe what we can see and suggest a simple routine featuring Aloe &amp;
         Ember Glow Face Oil.
       </p>
 
@@ -79,16 +86,26 @@ export default function Home() {
         <label htmlFor="photo">
           <strong>Your photo</strong>
         </label>
-        <div>
-          <input
-            id="photo"
-            type="file"
-            accept="image/*"
-            capture="user"
-            onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+        <p className="small">Take a selfie with your camera, or upload one.</p>
+        {cameraOpen ? (
+          <CameraCapture
+            onCapture={(f) => {
+              onPick(f);
+              setCameraOpen(false);
+            }}
+            onCancel={() => setCameraOpen(false)}
           />
-        </div>
-        {previewUrl && (
+        ) : (
+          <div className="actions">
+            {canUseCamera && (
+              <button type="button" className="btn secondary" onClick={() => setCameraOpen(true)}>
+                {file ? "Retake with camera" : "Use camera"}
+              </button>
+            )}
+            <input id="photo" type="file" accept="image/*" onChange={(e) => onPick(e.target.files?.[0] ?? null)} />
+          </div>
+        )}
+        {previewUrl && !cameraOpen && (
           // eslint-disable-next-line @next/next/no-img-element
           <img className="preview" src={previewUrl} alt="Your selfie preview" />
         )}

@@ -44,3 +44,6 @@ ol.steps li.featured { background: #fff4ec; border-left: 3px solid var(--ember);
 .product { display: flex; gap: 1rem; align-items: flex-start; }
 .product img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; background: var(--line); }
 .small { font-size: 0.85rem; color: var(--muted); }
+.camera video { width: 100%; max-height: 420px; object-fit: cover; border-radius: 12px; background: #000; transform: scaleX(-1); }
+.camera-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+.actions { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin: 0.5rem 0; }
