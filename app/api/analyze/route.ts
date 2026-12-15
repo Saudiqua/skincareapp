@@ -12,7 +12,7 @@ export const maxDuration = 30;
 
 // The photo is held in memory for this request only. It is never written to disk or logged.
 export async function POST(req: Request) {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     return NextResponse.json({ error: "The analysis service is not set up yet." }, { status: 503 });
   }
@@ -44,10 +44,10 @@ export async function POST(req: Request) {
   try {
     const t1 = Date.now();
     const analysis = await analyzePhoto(
-      { apiKey, model: process.env.GEMINI_MODEL, debug: process.env.DEBUG_ERRORS === "1" },
+      { apiKey, model: process.env.GROQ_MODEL, debug: process.env.DEBUG_ERRORS === "1" },
       parsed,
     );
-    console.log(`analyze: ok limit_ms=${limitMs} gemini_ms=${Date.now() - t1}`);
+    console.log(`analyze: ok limit_ms=${limitMs} provider_ms=${Date.now() - t1}`);
     if (!analysis.photoUsable) {
       return NextResponse.json(
         { error: analysis.photoNote || "We could not see your face clearly. Try a brighter, front facing photo." },

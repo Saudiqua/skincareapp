@@ -5,7 +5,7 @@ Upload a selfie, get a simple morning and evening routine that features
 
 ## How it works
 1. The browser downsizes the photo to a JPEG (max 1024px) and asks for consent.
-2. `POST /api/analyze` sends it to the Google Gemini API, which must reply with JSON matching the schema in
+2. `POST /api/analyze` sends it to the Groq API (a Llama vision model), which must reply with JSON matching the schema in
    `lib/analysis-schema.ts`. The reply is validated with zod.
 3. `lib/recommend.ts` turns that into a routine with plain rules. The model never writes product advice.
 4. The photo is processed in memory only. It is not stored or logged.
@@ -31,14 +31,14 @@ Change the limits with `RATE_LIMIT_PER_IP_HOUR`, `RATE_LIMIT_PER_DAY` and `RATE_
 ## Run it
 ```bash
 npm install
-cp .env.example .env.local   # add GEMINI_API_KEY
+cp .env.example .env.local   # add GROQ_API_KEY
 npm run dev
 ```
 `npm test` runs the unit tests. `npm run typecheck` checks types.
 
 ## Before going live
-- Face photos are sensitive. Check Google's terms for the tier your key is on, because free tier
-  content may be used to improve Google products. Use a paid, billing enabled key for real users.
+- Face photos are sensitive. Check Groq's current data and privacy terms before launch, and name Groq in
+  your privacy notice.
 - Add a privacy notice page (POPIA) that names the AI provider.
 - Have the brand owner check the wording against cosmetic claim rules.
 - Known: `npm audit` flags PostCSS inside Next 15. It is a build time dependency and the app

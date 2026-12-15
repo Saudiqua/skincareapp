@@ -3,13 +3,18 @@ import { analysisJsonSchema, analysisSchema, type SkinAnalysis } from "./analysi
 export const ALLOWED_MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export type MediaType = (typeof ALLOWED_MEDIA_TYPES)[number];
 
-/** About 3 MB of base64. The browser downsizes photos well below this. */
-export const MAX_BASE64_CHARS = 4_000_000;
+/** Groq limits base64 images to 4 MB per request. The browser downsizes photos far below this. */
+export const MAX_BASE64_CHARS = 3_000_000;
 
-/** Override with GEMINI_MODEL. Check https://ai.google.dev/gemini-api/docs/models for current names. */
-export const DEFAULT_MODEL = "gemini-2.5-flash";
+/** Override with GROQ_MODEL. Check https://console.groq.com/docs/vision for current vision models. */
+export const DEFAULT_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 
-const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+const ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+
+/** Netlify cuts a function off at 30s, so give up on Groq well before that. */
+export const GROQ_TIMEOUT_MS = 22_000;
+
+const { $schema: _ignored, ...SCHEMA } = analysisJsonSchema as Record<string, unknown>;
 
 const SYSTEM_PROMPT = `You describe the visible condition of facial skin in a selfie for a cosmetic skincare app.
 Rules:
@@ -19,7 +24,8 @@ Rules:
 - If there is no clear, well lit, front facing face, or the image is too blurry or dark, set photoUsable to false, explain briefly in photoNote, and use skinType "unclear" with empty arrays.
 - Set suggestSeeProfessional to true only for visibly severe, widespread or unusual skin changes.
 - Keep each observation short, kind and plain.
-Reply with JSON only, matching the schema.`;
+Reply with a single JSON object only, no other text, that matches this JSON Schema:
+${JSON.stringify(SCHEMA)}`;
 
 export class AnalysisError extends Error {
   constructor(
@@ -30,43 +36,33 @@ export class AnalysisError extends Error {
   }
 }
 
-/** Netlify cuts a function off at 30s, so give up on Google well before that. */
-export const GEMINI_TIMEOUT_MS = 22_000;
-
-export interface GeminiDeps {
+export interface GroqDeps {
   apiKey: string;
   model?: string;
   timeoutMs?: number;
-  /** Append Google's error text to the message. For private debugging only. */
+  /** Append Groq's error text to the message. For private debugging only. */
   debug?: boolean;
   /** Injected so tests do not touch the network. */
   fetchFn?: typeof fetch;
 }
 
-/** Gemini rejects some JSON Schema keywords, so drop the ones zod adds that it does not need. */
-function cleanSchema(schema: Record<string, unknown>): Record<string, unknown> {
-  const { $schema: _ignored, ...rest } = schema;
-  return rest;
-}
-
-/** Gemini 2.5 Flash "thinks" before answering by default, which is slow and not needed here. */
-export function thinkingConfig(model: string): { thinkingConfig: { thinkingBudget: number } } | Record<string, never> {
-  return /^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
-}
-
-/** Pull Google's `error.status: error.message` out of an error body, or fall back to the raw text. */
+/** Pull `type: message` out of an OpenAI style error body, or fall back to the raw text. */
 export function errorText(body: string): string {
   try {
-    const e = (JSON.parse(body) as { error?: { status?: string; message?: string } }).error;
-    if (e?.message) return `${e.status ?? ""} ${e.message}`.trim().slice(0, 300);
+    const e = (JSON.parse(body) as { error?: { type?: string; code?: string; message?: string } }).error;
+    if (e?.message) return `${e.code ?? e.type ?? ""} ${e.message}`.trim().slice(0, 300);
   } catch {
     // not JSON
   }
   return body.slice(0, 300);
 }
 
+interface GroqResponse {
+  choices?: { message?: { content?: unknown } }[];
+}
+
 export async function analyzePhoto(
-  deps: GeminiDeps,
+  deps: GroqDeps,
   image: { base64: string; mediaType: MediaType },
 ): Promise<SkinAnalysis> {
   const fetchFn = deps.fetchFn ?? fetch;
@@ -74,29 +70,25 @@ export async function analyzePhoto(
 
   let res: Response;
   try {
-    res = await fetchFn(`${ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
+    res = await fetchFn(ENDPOINT, {
       method: "POST",
-      signal: AbortSignal.timeout(deps.timeoutMs ?? GEMINI_TIMEOUT_MS),
-      // The key goes in a header, not the URL, so it never lands in request logs.
-      headers: { "Content-Type": "application/json", "x-goog-api-key": deps.apiKey },
+      signal: AbortSignal.timeout(deps.timeoutMs ?? GROQ_TIMEOUT_MS),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${deps.apiKey}` },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-        contents: [
+        model,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
           {
             role: "user",
-            parts: [
-              { inlineData: { mimeType: image.mediaType, data: image.base64 } },
-              { text: "Please analyse the skin in this selfie." },
+            content: [
+              { type: "text", text: "Please analyse the skin in this selfie. Reply with JSON only." },
+              { type: "image_url", image_url: { url: `data:${image.mediaType};base64,${image.base64}` } },
             ],
           },
         ],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseJsonSchema: cleanSchema(analysisJsonSchema),
-          maxOutputTokens: 1500,
-          temperature: 0.2,
-          ...thinkingConfig(model),
-        },
+        response_format: { type: "json_object" },
+        temperature: 0.2,
+        max_completion_tokens: 1000,
       }),
     });
   } catch (err) {
@@ -109,28 +101,29 @@ export async function analyzePhoto(
   if (res.status === 429) {
     throw new AnalysisError("The analysis service is busy right now. Please try again in a minute.", 429);
   }
+  if (res.status === 413) {
+    throw new AnalysisError("That photo is too large. Try a smaller one.", 413);
+  }
   if (!res.ok) {
-    // Log Google's reason (status and error text only, never the photo) so failures can be diagnosed.
+    // Log the provider's reason (status and error text only, never the photo) so failures can be diagnosed.
     const detail = await res.text().catch(() => "");
-    console.error(`gemini error model=${model} status=${res.status} body=${detail.slice(0, 400)}`);
+    console.error(`groq error model=${model} status=${res.status} body=${detail.slice(0, 400)}`);
     throw new AnalysisError(
-      "The analysis service returned an error. Please try again." + (deps.debug ? ` [debug: ${res.status} ${errorText(detail)}]` : ""),
+      "The analysis service returned an error. Please try again." +
+        (deps.debug ? ` [debug: ${res.status} ${errorText(detail)}]` : ""),
       502,
     );
   }
 
-  let data: GeminiResponse;
+  let data: GroqResponse;
   try {
-    data = (await res.json()) as GeminiResponse;
+    data = (await res.json()) as GroqResponse;
   } catch {
     throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
   }
 
-  if (data.promptFeedback?.blockReason) {
-    throw new AnalysisError("We could not analyse that photo. Try a different, clearer one.", 422);
-  }
-  const text = data.candidates?.[0]?.content?.parts?.find((p) => typeof p.text === "string")?.text;
-  if (!text) {
+  const text = data.choices?.[0]?.message?.content;
+  if (typeof text !== "string" || text.length === 0) {
     throw new AnalysisError("The analysis service returned no result. Please try again.", 502);
   }
 
@@ -145,11 +138,6 @@ export async function analyzePhoto(
     throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
   }
   return parsed.data;
-}
-
-interface GeminiResponse {
-  promptFeedback?: { blockReason?: string };
-  candidates?: { content?: { parts?: { text?: string }[] } }[];
 }
 
 export interface ParsedRequest {

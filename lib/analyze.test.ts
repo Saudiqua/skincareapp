@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AnalysisError, analyzePhoto, DEFAULT_MODEL, MAX_BASE64_CHARS, errorText, parseRequestBody, thinkingConfig } from "./analyze";
+import { AnalysisError, analyzePhoto, DEFAULT_MODEL, errorText, MAX_BASE64_CHARS, parseRequestBody } from "./analyze";
 
 const good = {
   photoUsable: true,
@@ -12,94 +12,90 @@ const good = {
 
 const reply = (body: unknown, status = 200) =>
   vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
-const withText = (text: string) => ({ candidates: [{ content: { parts: [{ text }] } }] });
+const withText = (text: unknown) => ({ choices: [{ message: { content: text } }] });
 const img = { base64: "AAAA", mediaType: "image/jpeg" as const };
+const run = (fetchFn: ReturnType<typeof vi.fn>, extra = {}) => analyzePhoto({ apiKey: "k", fetchFn: fetchFn as unknown as typeof fetch, ...extra }, img);
 
 describe("analyzePhoto", () => {
   it("returns the validated JSON result", async () => {
-    const fetchFn = reply(withText(JSON.stringify(good)));
-    await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).resolves.toMatchObject({ skinType: "dry" });
+    await expect(run(reply(withText(JSON.stringify(good))))).resolves.toMatchObject({ skinType: "dry" });
   });
 
-  it("sends the key in a header, the image inline, and asks for JSON", async () => {
+  it("sends the key as a bearer token, the image as a data URL, and asks for JSON", async () => {
     const fetchFn = reply(withText(JSON.stringify(good)));
-    await analyzePhoto({ apiKey: "secret-key", model: "some-model", fetchFn }, img);
+    await run(fetchFn, { apiKey: "secret-key", model: "some-model" });
     const [url, init] = fetchFn.mock.calls[0];
-    expect(url).toContain("/models/some-model:generateContent");
-    expect(url).not.toContain("secret-key");
-    expect(init.headers["x-goog-api-key"]).toBe("secret-key");
+    expect(url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(init.headers.Authorization).toBe("Bearer secret-key");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
     const body = JSON.parse(init.body);
-    expect(body.contents[0].parts[0].inlineData).toEqual({ mimeType: "image/jpeg", data: "AAAA" });
-    expect(body.generationConfig.responseMimeType).toBe("application/json");
-    expect(body.generationConfig.responseJsonSchema.$schema).toBeUndefined();
+    expect(body.model).toBe("some-model");
+    expect(body.response_format).toEqual({ type: "json_object" });
+    expect(body.messages[0].content).toContain("photoUsable");
+    expect(body.messages[0].content).not.toContain("$schema");
+    expect(body.messages[1].content[1]).toEqual({
+      type: "image_url",
+      image_url: { url: "data:image/jpeg;base64,AAAA" },
+    });
   });
 
   it("uses the default model when none is given", async () => {
     const fetchFn = reply(withText(JSON.stringify(good)));
-    await analyzePhoto({ apiKey: "k", fetchFn }, img);
-    expect(fetchFn.mock.calls[0][0]).toContain(DEFAULT_MODEL);
+    await run(fetchFn);
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body).model).toBe(DEFAULT_MODEL);
   });
 
   it("maps a network failure to 502", async () => {
-    const fetchFn = vi.fn().mockRejectedValue(new Error("down"));
-    await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 502 });
-  });
-
-  it("keeps Google's error text out of the message unless debug is on", async () => {
-    const body = { error: { status: "NOT_FOUND", message: "models/x is not found" } };
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply(body, 404) }, img)).rejects.toMatchObject({
-      message: "The analysis service returned an error. Please try again.",
-    });
-    await expect(analyzePhoto({ apiKey: "k", debug: true, fetchFn: reply(body, 404) }, img)).rejects.toThrow(
-      "[debug: 404 NOT_FOUND models/x is not found]",
-    );
-  });
-
-  it("extracts error text from JSON, status only, or plain text bodies", () => {
-    expect(errorText(JSON.stringify({ error: { message: "bad" } }))).toBe("bad");
-    expect(errorText(JSON.stringify({ error: { status: "X", message: "bad" } }))).toBe("X bad");
-    expect(errorText("plain text")).toBe("plain text");
-    expect(errorText(JSON.stringify({ nope: 1 }))).toBe('{"nope":1}');
+    await expect(run(vi.fn().mockRejectedValue(new Error("down")))).rejects.toMatchObject({ status: 502 });
   });
 
   it("maps a timeout or abort to 504", async () => {
     for (const name of ["TimeoutError", "AbortError"]) {
       const err = Object.assign(new Error("t"), { name });
-      const fetchFn = vi.fn().mockRejectedValue(err);
-      await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 504 });
+      await expect(run(vi.fn().mockRejectedValue(err))).rejects.toMatchObject({ status: 504 });
     }
   });
 
-  it("passes an abort signal and turns thinking off for 2.5 flash only", async () => {
-    const fetchFn = reply(withText(JSON.stringify(good)));
-    await analyzePhoto({ apiKey: "k", model: "gemini-2.5-flash", fetchFn }, img);
-    expect(fetchFn.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
-    expect(JSON.parse(fetchFn.mock.calls[0][1].body).generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
-    expect(thinkingConfig("gemini-2.5-flash-lite")).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
-    expect(thinkingConfig("gemini-2.5-pro")).toEqual({});
-    expect(thinkingConfig("something-else")).toEqual({});
+  it("maps 429 to busy, 413 to too large, and other HTTP errors to 502", async () => {
+    await expect(run(reply({}, 429))).rejects.toMatchObject({ status: 429 });
+    await expect(run(reply({}, 413))).rejects.toMatchObject({ status: 413 });
+    await expect(run(reply({}, 500))).rejects.toMatchObject({ status: 502 });
   });
 
-  it("maps 429 to a busy message and other HTTP errors to 502", async () => {
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply({}, 429) }, img)).rejects.toMatchObject({ status: 429 });
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply({}, 500) }, img)).rejects.toMatchObject({ status: 502 });
+  it("keeps the provider's error text out of the message unless debug is on", async () => {
+    const body = { error: { type: "invalid_request_error", code: "model_not_found", message: "no such model" } };
+    await expect(run(reply(body, 404))).rejects.toMatchObject({
+      message: "The analysis service returned an error. Please try again.",
+    });
+    await expect(run(reply(body, 404), { debug: true })).rejects.toThrow(
+      "[debug: 404 model_not_found no such model]",
+    );
   });
 
-  it("maps a blocked prompt to 422", async () => {
-    const fetchFn = reply({ promptFeedback: { blockReason: "SAFETY" } });
-    await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 422 });
+  it("extracts error text from JSON (code, type or neither) and plain text bodies", () => {
+    expect(errorText(JSON.stringify({ error: { code: "c", type: "t", message: "bad" } }))).toBe("c bad");
+    expect(errorText(JSON.stringify({ error: { type: "t", message: "bad" } }))).toBe("t bad");
+    expect(errorText(JSON.stringify({ error: { message: "bad" } }))).toBe("bad");
+    expect(errorText("plain text")).toBe("plain text");
+    expect(errorText(JSON.stringify({ nope: 1 }))).toBe('{"nope":1}');
   });
 
-  it("throws 502 when there is no text, bad JSON, or a result that fails validation", async () => {
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply({ candidates: [] }) }, img)).rejects.toMatchObject({ status: 502 });
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply(withText("not json")) }, img)).rejects.toMatchObject({ status: 502 });
+  it("throws 502 when there are no choices, empty or non string content, or bad JSON", async () => {
+    await expect(run(reply({ choices: [] }))).rejects.toMatchObject({ status: 502 });
+    await expect(run(reply(withText("")))).rejects.toMatchObject({ status: 502 });
+    await expect(run(reply(withText(123)))).rejects.toMatchObject({ status: 502 });
+    await expect(run(reply(withText("not json")))).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("throws 502 when the result fails validation", async () => {
     const bad = reply(withText(JSON.stringify({ ...good, skinType: "purple" })));
-    await expect(analyzePhoto({ apiKey: "k", fetchFn: bad }, img)).rejects.toBeInstanceOf(AnalysisError);
+    await expect(run(bad)).rejects.toBeInstanceOf(AnalysisError);
   });
 
   it("throws 502 when the response body is not JSON", async () => {
-    const fetchFn = vi.fn().mockResolvedValue(new Response("<html>", { status: 200 }));
-    await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 502 });
+    await expect(run(vi.fn().mockResolvedValue(new Response("<html>", { status: 200 })))).rejects.toMatchObject({
+      status: 502,
+    });
   });
 });
 
