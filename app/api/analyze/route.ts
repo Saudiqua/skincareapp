@@ -1,6 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
-import { AnalysisError, analyzePhoto, DEFAULT_MODEL, parseRequestBody } from "@/lib/analyze";
+import { AnalysisError, analyzePhoto, parseRequestBody } from "@/lib/analyze";
 import { buildRecommendation } from "@/lib/recommend";
 
 export const runtime = "nodejs";
@@ -8,7 +7,7 @@ export const maxDuration = 30;
 
 // The photo is held in memory for this request only. It is never written to disk or logged.
 export async function POST(req: Request) {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) {
     return NextResponse.json({ error: "The analysis service is not set up yet." }, { status: 503 });
   }
@@ -26,8 +25,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const client = new Anthropic({ apiKey });
-    const analysis = await analyzePhoto(client, parsed, process.env.ANTHROPIC_MODEL || DEFAULT_MODEL);
+    const analysis = await analyzePhoto({ apiKey, model: process.env.GEMINI_MODEL }, parsed);
     if (!analysis.photoUsable) {
       return NextResponse.json(
         { error: analysis.photoNote || "We could not see your face clearly. Try a brighter, front facing photo." },

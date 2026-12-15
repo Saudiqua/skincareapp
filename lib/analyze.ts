@@ -1,4 +1,3 @@
-import Anthropic from "@anthropic-ai/sdk";
 import { analysisJsonSchema, analysisSchema, type SkinAnalysis } from "./analysis-schema";
 
 export const ALLOWED_MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -7,7 +6,10 @@ export type MediaType = (typeof ALLOWED_MEDIA_TYPES)[number];
 /** About 3 MB of base64. The browser downsizes photos well below this. */
 export const MAX_BASE64_CHARS = 4_000_000;
 
-export const DEFAULT_MODEL = "claude-sonnet-5-5";
+/** Override with GEMINI_MODEL. Check https://ai.google.dev/gemini-api/docs/models for current names. */
+export const DEFAULT_MODEL = "gemini-2.5-flash";
+
+const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
 const SYSTEM_PROMPT = `You describe the visible condition of facial skin in a selfie for a cosmetic skincare app.
 Rules:
@@ -17,14 +19,7 @@ Rules:
 - If there is no clear, well lit, front facing face, or the image is too blurry or dark, set photoUsable to false, explain briefly in photoNote, and use skinType "unclear" with empty arrays.
 - Set suggestSeeProfessional to true only for visibly severe, widespread or unusual skin changes.
 - Keep each observation short, kind and plain.
-Return your answer by calling the report_skin_analysis tool.`;
-
-/** The slice of the Anthropic client we use, so tests can pass a fake. */
-export interface MessagesClient {
-  messages: {
-    create: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
-  };
-}
+Reply with JSON only, matching the schema.`;
 
 export class AnalysisError extends Error {
   constructor(
@@ -35,46 +30,93 @@ export class AnalysisError extends Error {
   }
 }
 
-export async function analyzePhoto(
-  client: MessagesClient,
-  image: { base64: string; mediaType: MediaType },
-  model: string = DEFAULT_MODEL,
-): Promise<SkinAnalysis> {
-  const response = await client.messages.create({
-    model,
-    max_tokens: 800,
-    system: SYSTEM_PROMPT,
-    tools: [
-      {
-        name: "report_skin_analysis",
-        description: "Report the cosmetic skin analysis for the photo.",
-        input_schema: analysisJsonSchema as Anthropic.Tool.InputSchema,
-      },
-    ],
-    tool_choice: { type: "tool", name: "report_skin_analysis" },
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            source: { type: "base64", media_type: image.mediaType, data: image.base64 },
-          },
-          { type: "text", text: "Please analyse the skin in this selfie." },
-        ],
-      },
-    ],
-  });
+export interface GeminiDeps {
+  apiKey: string;
+  model?: string;
+  /** Injected so tests do not touch the network. */
+  fetchFn?: typeof fetch;
+}
 
-  const toolUse = response.content.find((b) => b.type === "tool_use");
-  if (!toolUse || toolUse.type !== "tool_use") {
+/** Gemini rejects some JSON Schema keywords, so drop the ones zod adds that it does not need. */
+function cleanSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const { $schema: _ignored, ...rest } = schema;
+  return rest;
+}
+
+export async function analyzePhoto(
+  deps: GeminiDeps,
+  image: { base64: string; mediaType: MediaType },
+): Promise<SkinAnalysis> {
+  const fetchFn = deps.fetchFn ?? fetch;
+  const model = deps.model || DEFAULT_MODEL;
+
+  let res: Response;
+  try {
+    res = await fetchFn(`${ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      // The key goes in a header, not the URL, so it never lands in request logs.
+      headers: { "Content-Type": "application/json", "x-goog-api-key": deps.apiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: image.mediaType, data: image.base64 } },
+              { text: "Please analyse the skin in this selfie." },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseJsonSchema: cleanSchema(analysisJsonSchema),
+          maxOutputTokens: 800,
+          temperature: 0.2,
+        },
+      }),
+    });
+  } catch {
+    throw new AnalysisError("We could not reach the analysis service. Please try again.", 502);
+  }
+
+  if (res.status === 429) {
+    throw new AnalysisError("The analysis service is busy right now. Please try again in a minute.", 429);
+  }
+  if (!res.ok) {
+    throw new AnalysisError("The analysis service returned an error. Please try again.", 502);
+  }
+
+  let data: GeminiResponse;
+  try {
+    data = (await res.json()) as GeminiResponse;
+  } catch {
+    throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
+  }
+
+  if (data.promptFeedback?.blockReason) {
+    throw new AnalysisError("We could not analyse that photo. Try a different, clearer one.", 422);
+  }
+  const text = data.candidates?.[0]?.content?.parts?.find((p) => typeof p.text === "string")?.text;
+  if (!text) {
     throw new AnalysisError("The analysis service returned no result. Please try again.", 502);
   }
-  const parsed = analysisSchema.safeParse(toolUse.input);
+
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
+  }
+  const parsed = analysisSchema.safeParse(json);
   if (!parsed.success) {
     throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
   }
   return parsed.data;
+}
+
+interface GeminiResponse {
+  promptFeedback?: { blockReason?: string };
+  candidates?: { content?: { parts?: { text?: string }[] } }[];
 }
 
 export interface ParsedRequest {
