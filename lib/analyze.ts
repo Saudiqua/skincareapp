@@ -119,11 +119,12 @@ export async function analyzePhoto(
     // Log the provider's reason (status and error text only, never the photo) so failures can be diagnosed.
     const detail = await res.text().catch(() => "");
     console.error(`groq error model=${model} status=${res.status} body=${detail.slice(0, 400)}`);
-    throw new AnalysisError(
-      "The analysis service returned an error. Please try again." +
-        (deps.debug ? ` [debug: ${res.status} ${errorText(detail)}]` : ""),
-      502,
-    );
+    // Bad key, no credits, or a retired model are our problem, not the visitor's.
+    const ours = [401, 402, 403, 404].includes(res.status);
+    const message = ours
+      ? "This tool is temporarily unavailable. Please try again later."
+      : "The analysis service returned an error. Please try again.";
+    throw new AnalysisError(message + (deps.debug ? ` [debug: ${res.status} ${errorText(detail)}]` : ""), ours ? 503 : 502);
   }
 
   let data: GroqResponse;

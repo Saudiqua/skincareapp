@@ -65,11 +65,21 @@ describe("analyzePhoto", () => {
   it("keeps the provider's error text out of the message unless debug is on", async () => {
     const body = { error: { type: "invalid_request_error", code: "model_not_found", message: "no such model" } };
     await expect(run(reply(body, 404))).rejects.toMatchObject({
-      message: "The analysis service returned an error. Please try again.",
+      message: "This tool is temporarily unavailable. Please try again later.",
     });
     await expect(run(reply(body, 404), { debug: true })).rejects.toThrow(
       "[debug: 404 model_not_found no such model]",
     );
+  });
+
+  it("calls key, billing and model problems unavailable (503) and other errors a plain error (502)", async () => {
+    for (const status of [401, 402, 403, 404]) {
+      await expect(run(reply({}, status))).rejects.toMatchObject({ status: 503 });
+    }
+    await expect(run(reply({}, 400))).rejects.toMatchObject({
+      status: 502,
+      message: "The analysis service returned an error. Please try again.",
+    });
   });
 
   it("extracts error text from JSON (code, type or neither) and plain text bodies", () => {
