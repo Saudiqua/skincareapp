@@ -37,6 +37,8 @@ export interface GeminiDeps {
   apiKey: string;
   model?: string;
   timeoutMs?: number;
+  /** Append Google's error text to the message. For private debugging only. */
+  debug?: boolean;
   /** Injected so tests do not touch the network. */
   fetchFn?: typeof fetch;
 }
@@ -50,6 +52,17 @@ function cleanSchema(schema: Record<string, unknown>): Record<string, unknown> {
 /** Gemini 2.5 Flash "thinks" before answering by default, which is slow and not needed here. */
 export function thinkingConfig(model: string): { thinkingConfig: { thinkingBudget: number } } | Record<string, never> {
   return /^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+}
+
+/** Pull Google's `error.status: error.message` out of an error body, or fall back to the raw text. */
+export function errorText(body: string): string {
+  try {
+    const e = (JSON.parse(body) as { error?: { status?: string; message?: string } }).error;
+    if (e?.message) return `${e.status ?? ""} ${e.message}`.trim().slice(0, 300);
+  } catch {
+    // not JSON
+  }
+  return body.slice(0, 300);
 }
 
 export async function analyzePhoto(
@@ -100,7 +113,10 @@ export async function analyzePhoto(
     // Log Google's reason (status and error text only, never the photo) so failures can be diagnosed.
     const detail = await res.text().catch(() => "");
     console.error(`gemini error model=${model} status=${res.status} body=${detail.slice(0, 400)}`);
-    throw new AnalysisError("The analysis service returned an error. Please try again.", 502);
+    throw new AnalysisError(
+      "The analysis service returned an error. Please try again." + (deps.debug ? ` [debug: ${res.status} ${errorText(detail)}]` : ""),
+      502,
+    );
   }
 
   let data: GeminiResponse;

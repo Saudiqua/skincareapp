@@ -43,7 +43,10 @@ export async function POST(req: Request) {
 
   try {
     const t1 = Date.now();
-    const analysis = await analyzePhoto({ apiKey, model: process.env.GEMINI_MODEL }, parsed);
+    const analysis = await analyzePhoto(
+      { apiKey, model: process.env.GEMINI_MODEL, debug: process.env.DEBUG_ERRORS === "1" },
+      parsed,
+    );
     console.log(`analyze: ok limit_ms=${limitMs} gemini_ms=${Date.now() - t1}`);
     if (!analysis.photoUsable) {
       return NextResponse.json(

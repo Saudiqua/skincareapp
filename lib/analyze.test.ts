@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AnalysisError, analyzePhoto, DEFAULT_MODEL, MAX_BASE64_CHARS, parseRequestBody, thinkingConfig } from "./analyze";
+import { AnalysisError, analyzePhoto, DEFAULT_MODEL, MAX_BASE64_CHARS, errorText, parseRequestBody, thinkingConfig } from "./analyze";
 
 const good = {
   photoUsable: true,
@@ -43,6 +43,23 @@ describe("analyzePhoto", () => {
   it("maps a network failure to 502", async () => {
     const fetchFn = vi.fn().mockRejectedValue(new Error("down"));
     await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("keeps Google's error text out of the message unless debug is on", async () => {
+    const body = { error: { status: "NOT_FOUND", message: "models/x is not found" } };
+    await expect(analyzePhoto({ apiKey: "k", fetchFn: reply(body, 404) }, img)).rejects.toMatchObject({
+      message: "The analysis service returned an error. Please try again.",
+    });
+    await expect(analyzePhoto({ apiKey: "k", debug: true, fetchFn: reply(body, 404) }, img)).rejects.toThrow(
+      "[debug: 404 NOT_FOUND models/x is not found]",
+    );
+  });
+
+  it("extracts error text from JSON, status only, or plain text bodies", () => {
+    expect(errorText(JSON.stringify({ error: { message: "bad" } }))).toBe("bad");
+    expect(errorText(JSON.stringify({ error: { status: "X", message: "bad" } }))).toBe("X bad");
+    expect(errorText("plain text")).toBe("plain text");
+    expect(errorText(JSON.stringify({ nope: 1 }))).toBe('{"nope":1}');
   });
 
   it("maps a timeout or abort to 504", async () => {
