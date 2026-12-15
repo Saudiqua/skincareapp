@@ -1,0 +1,46 @@
+:root {
+  --cream: #fbf6ee;
+  --card: #ffffff;
+  --ink: #2a2420;
+  --muted: #6b605a;
+  --ember: #b9491f;
+  --ember-dark: #973a16;
+  --aloe: #4a7550;
+  --line: #e8dfd2;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.55;
+}
+h1, h2, h3 { font-family: Georgia, "Times New Roman", serif; line-height: 1.2; margin: 0 0 0.5rem; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.35rem; }
+main { max-width: 640px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.lede { color: var(--muted); margin-bottom: 1.5rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem; margin-bottom: 1.25rem; }
+.consent { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.92rem; color: var(--muted); margin: 1rem 0; }
+.consent input { margin-top: 0.3rem; }
+.btn {
+  display: inline-block; border: 0; border-radius: 999px; padding: 0.8rem 1.4rem;
+  background: var(--ember); color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; text-decoration: none;
+}
+.btn:hover:not(:disabled) { background: var(--ember-dark); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.secondary { background: transparent; color: var(--ember); border: 1.5px solid var(--ember); }
+.preview { width: 100%; max-height: 360px; object-fit: cover; border-radius: 12px; margin: 0.75rem 0; }
+.error { color: #9b1c1c; background: #fdecec; border-radius: 10px; padding: 0.75rem 1rem; margin-top: 1rem; }
+.pill { display: inline-block; background: #eef4ee; color: var(--aloe); border-radius: 999px; padding: 0.15rem 0.7rem; font-size: 0.85rem; margin: 0 0.35rem 0.35rem 0; }
+.fit { font-weight: 600; }
+.fit.recommended { color: var(--aloe); }
+.fit.optional { color: #8a6a12; }
+.fit.not_ideal { color: var(--ember-dark); }
+ol.steps { padding-left: 1.2rem; margin: 0.5rem 0 0; }
+ol.steps li { margin-bottom: 0.6rem; }
+ol.steps li.featured { background: #fff4ec; border-left: 3px solid var(--ember); padding: 0.4rem 0.7rem; border-radius: 6px; list-style-position: inside; }
+.product { display: flex; gap: 1rem; align-items: flex-start; }
+.product img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; background: var(--line); }
+.small { font-size: 0.85rem; color: var(--muted); }
