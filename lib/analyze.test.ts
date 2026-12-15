@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AnalysisError, analyzePhoto, DEFAULT_MODEL, errorText, MAX_BASE64_CHARS, parseRequestBody } from "./analyze";
+import { AnalysisError, analyzePhoto, DEFAULT_MODEL, errorText, extractJson, MAX_BASE64_CHARS, parseRequestBody } from "./analyze";
 
 const good = {
   photoUsable: true,
@@ -78,6 +78,18 @@ describe("analyzePhoto", () => {
     expect(errorText(JSON.stringify({ error: { message: "bad" } }))).toBe("bad");
     expect(errorText("plain text")).toBe("plain text");
     expect(errorText(JSON.stringify({ nope: 1 }))).toBe('{"nope":1}');
+  });
+
+  it("accepts JSON wrapped in think tags or code fences", async () => {
+    const wrapped = `<think>hmm { not json }</think>\n\`\`\`json\n${JSON.stringify(good)}\n\`\`\``;
+    await expect(run(reply(withText(wrapped)))).resolves.toMatchObject({ skinType: "dry" });
+  });
+
+  it("extractJson removes think blocks, including an unterminated one, and slices the object", () => {
+    expect(extractJson('<think>a</think>{"a":1}')).toBe('{"a":1}');
+    expect(extractJson('{"a":1}<think>never closed')).toBe('{"a":1}');
+    expect(extractJson('text {"a":{"b":2}} more')).toBe('{"a":{"b":2}}');
+    expect(extractJson("  no braces  ")).toBe("no braces");
   });
 
   it("throws 502 when there are no choices, empty or non string content, or bad JSON", async () => {

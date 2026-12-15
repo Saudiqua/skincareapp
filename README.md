@@ -5,7 +5,7 @@ Upload a selfie, get a simple morning and evening routine that features
 
 ## How it works
 1. The browser downsizes the photo to a JPEG (max 1024px) and asks for consent.
-2. `POST /api/analyze` sends it to the Groq API (a Llama vision model), which must reply with JSON matching the schema in
+2. `POST /api/analyze` sends it to the Groq API (a Qwen vision model), which must reply with JSON matching the schema in
    `lib/analysis-schema.ts`. The reply is validated with zod.
 3. `lib/recommend.ts` turns that into a routine with plain rules. The model never writes product advice.
 4. The photo is processed in memory only. It is not stored or logged.

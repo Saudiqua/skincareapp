@@ -7,7 +7,7 @@ export type MediaType = (typeof ALLOWED_MEDIA_TYPES)[number];
 export const MAX_BASE64_CHARS = 3_000_000;
 
 /** Override with GROQ_MODEL. Check https://console.groq.com/docs/vision for current vision models. */
-export const DEFAULT_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+export const DEFAULT_MODEL = "qwen/qwen3.8-27b";
 
 const ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
@@ -57,6 +57,17 @@ export function errorText(body: string): string {
   return body.slice(0, 300);
 }
 
+/**
+ * Models with a reasoning phase can put <think>...</think> text before the answer. Drop that,
+ * then take everything from the first { to the last } so stray words around the JSON do not matter.
+ */
+export function extractJson(text: string): string {
+  const noThink = text.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/<think>[\s\S]*$/, "");
+  const start = noThink.indexOf("{");
+  const end = noThink.lastIndexOf("}");
+  return start !== -1 && end > start ? noThink.slice(start, end + 1) : noThink.trim();
+}
+
 interface GroqResponse {
   choices?: { message?: { content?: unknown } }[];
 }
@@ -88,7 +99,7 @@ export async function analyzePhoto(
         ],
         response_format: { type: "json_object" },
         temperature: 0.2,
-        max_completion_tokens: 1000,
+        max_completion_tokens: 3000,
       }),
     });
   } catch (err) {
@@ -129,7 +140,7 @@ export async function analyzePhoto(
 
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(extractJson(text));
   } catch {
     throw new AnalysisError("The analysis service returned an unexpected result. Please try again.", 502);
   }
