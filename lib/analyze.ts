@@ -97,6 +97,9 @@ export async function analyzePhoto(
     throw new AnalysisError("The analysis service is busy right now. Please try again in a minute.", 429);
   }
   if (!res.ok) {
+    // Log Google's reason (status and error text only, never the photo) so failures can be diagnosed.
+    const detail = await res.text().catch(() => "");
+    console.error(`gemini error model=${model} status=${res.status} body=${detail.slice(0, 400)}`);
     throw new AnalysisError("The analysis service returned an error. Please try again.", 502);
   }
 
