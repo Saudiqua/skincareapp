@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { AnalysisError, analyzePhoto, parseRequestBody } from "@/lib/analyze";
+import { blobsStore } from "@/lib/blobs-store";
+import { clientIp, enforce, limitMessage, loadConfig, MemoryStore } from "@/lib/rate-limit";
 import { buildRecommendation } from "@/lib/recommend";
+
+// Survives between requests on the same instance. Only used if the shared store fails.
+const fallbackStore = new MemoryStore();
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -22,6 +27,15 @@ export async function POST(req: Request) {
   const parsed = parseRequestBody(body);
   if (typeof parsed === "string") {
     return NextResponse.json({ error: parsed }, { status: 400 });
+  }
+
+  // Checked after validation, so only requests that would cost money are counted.
+  const verdict = await enforce(blobsStore, fallbackStore, clientIp(req.headers), loadConfig(process.env));
+  if (!verdict.ok) {
+    return NextResponse.json(
+      { error: limitMessage(verdict) },
+      { status: 429, headers: { "Retry-After": String(verdict.retryAfterSec) } },
+    );
   }
 
   try {

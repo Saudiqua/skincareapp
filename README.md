@@ -20,6 +20,14 @@ Upload a selfie, get a simple morning and evening routine that features
 
 Only the face oil is used, because it is the only face product on the site. Product data lives in `lib/products.ts`.
 
+## Rate limiting
+`/api/analyze` allows 6 analyses per visitor per hour and 300 per day across the whole site
+(`lib/rate-limit.ts`). Counters live in Netlify Blobs so every serverless instance shares them, and
+visitors are stored as a salted hash, never a raw IP. Only requests that pass validation are counted.
+If Blobs fails, it falls back to a per instance counter, so the limit gets weaker but never turns off.
+Blobs reads and writes are not atomic, so a burst can slip a few extra requests through.
+Change the limits with `RATE_LIMIT_PER_IP_HOUR`, `RATE_LIMIT_PER_DAY` and `RATE_LIMIT_SALT` (see `.env.example`).
+
 ## Run it
 ```bash
 npm install
@@ -29,7 +37,6 @@ npm run dev
 `npm test` runs the unit tests. `npm run typecheck` checks types.
 
 ## Before going live
-- Add rate limiting on `/api/analyze` (each call uses your Gemini quota or budget).
 - Face photos are sensitive. Check Google's terms for the tier your key is on, because free tier
   content may be used to improve Google products. Use a paid, billing enabled key for real users.
 - Add a privacy notice page (POPIA) that names the AI provider.
