@@ -30,9 +30,13 @@ export class AnalysisError extends Error {
   }
 }
 
+/** Netlify cuts a function off at 30s, so give up on Google well before that. */
+export const GEMINI_TIMEOUT_MS = 22_000;
+
 export interface GeminiDeps {
   apiKey: string;
   model?: string;
+  timeoutMs?: number;
   /** Injected so tests do not touch the network. */
   fetchFn?: typeof fetch;
 }
@@ -41,6 +45,11 @@ export interface GeminiDeps {
 function cleanSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = schema;
   return rest;
+}
+
+/** Gemini 2.5 Flash "thinks" before answering by default, which is slow and not needed here. */
+export function thinkingConfig(model: string): { thinkingConfig: { thinkingBudget: number } } | Record<string, never> {
+  return /^gemini-2\.5-flash/.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
 }
 
 export async function analyzePhoto(
@@ -54,6 +63,7 @@ export async function analyzePhoto(
   try {
     res = await fetchFn(`${ENDPOINT}/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
+      signal: AbortSignal.timeout(deps.timeoutMs ?? GEMINI_TIMEOUT_MS),
       // The key goes in a header, not the URL, so it never lands in request logs.
       headers: { "Content-Type": "application/json", "x-goog-api-key": deps.apiKey },
       body: JSON.stringify({
@@ -70,12 +80,16 @@ export async function analyzePhoto(
         generationConfig: {
           responseMimeType: "application/json",
           responseJsonSchema: cleanSchema(analysisJsonSchema),
-          maxOutputTokens: 800,
+          maxOutputTokens: 1500,
           temperature: 0.2,
+          ...thinkingConfig(model),
         },
       }),
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      throw new AnalysisError("The analysis took too long. Please try again.", 504);
+    }
     throw new AnalysisError("We could not reach the analysis service. Please try again.", 502);
   }
 

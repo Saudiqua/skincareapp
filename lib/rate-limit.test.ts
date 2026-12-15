@@ -81,6 +81,11 @@ describe("enforce", () => {
     expect((await run()).ok).toBe(true);
     expect((await run()).ok).toBe(false);
   });
+  it("falls back when the shared store hangs", async () => {
+    const hanging: CounterStore = { get: () => new Promise(() => {}), set: async () => {} };
+    const v = await enforce(() => hanging, new MemoryStore(), "1.1.1.1", cfg, 0, 20);
+    expect(v.ok).toBe(true);
+  });
   it("falls back when the shared store throws on read or write", async () => {
     const failing: CounterStore = {
       get: async () => {

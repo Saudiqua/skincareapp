@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AnalysisError, analyzePhoto, DEFAULT_MODEL, MAX_BASE64_CHARS, parseRequestBody } from "./analyze";
+import { AnalysisError, analyzePhoto, DEFAULT_MODEL, MAX_BASE64_CHARS, parseRequestBody, thinkingConfig } from "./analyze";
 
 const good = {
   photoUsable: true,
@@ -43,6 +43,24 @@ describe("analyzePhoto", () => {
   it("maps a network failure to 502", async () => {
     const fetchFn = vi.fn().mockRejectedValue(new Error("down"));
     await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("maps a timeout or abort to 504", async () => {
+    for (const name of ["TimeoutError", "AbortError"]) {
+      const err = Object.assign(new Error("t"), { name });
+      const fetchFn = vi.fn().mockRejectedValue(err);
+      await expect(analyzePhoto({ apiKey: "k", fetchFn }, img)).rejects.toMatchObject({ status: 504 });
+    }
+  });
+
+  it("passes an abort signal and turns thinking off for 2.5 flash only", async () => {
+    const fetchFn = reply(withText(JSON.stringify(good)));
+    await analyzePhoto({ apiKey: "k", model: "gemini-2.5-flash", fetchFn }, img);
+    expect(fetchFn.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(fetchFn.mock.calls[0][1].body).generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(thinkingConfig("gemini-2.5-flash-lite")).toEqual({ thinkingConfig: { thinkingBudget: 0 } });
+    expect(thinkingConfig("gemini-2.5-pro")).toEqual({});
+    expect(thinkingConfig("something-else")).toEqual({});
   });
 
   it("maps 429 to a busy message and other HTTP errors to 502", async () => {

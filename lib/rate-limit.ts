@@ -101,6 +101,17 @@ async function run(store: CounterStore, ip: string, cfg: LimitConfig, now: numbe
   return { ok: true };
 }
 
+/** Reject if the promise has not settled in `ms`, so a hung store cannot hold the request. */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("rate limit store timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+export const STORE_TIMEOUT_MS = 3000;
+
 /**
  * Check a visitor against the per IP hourly limit, then the sitewide daily cap.
  * If the shared store fails, fall back to the per instance store, so the limit
@@ -112,9 +123,10 @@ export async function enforce(
   ip: string,
   cfg: LimitConfig,
   now: number = Date.now(),
+  timeoutMs: number = STORE_TIMEOUT_MS,
 ): Promise<Verdict> {
   try {
-    return await run(makePrimary(), ip, cfg, now);
+    return await withTimeout(run(makePrimary(), ip, cfg, now), timeoutMs);
   } catch {
     return run(fallback, ip, cfg, now);
   }

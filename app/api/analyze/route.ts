@@ -30,8 +30,11 @@ export async function POST(req: Request) {
   }
 
   // Checked after validation, so only requests that would cost money are counted.
+  const t0 = Date.now();
   const verdict = await enforce(blobsStore, fallbackStore, clientIp(req.headers), loadConfig(process.env));
+  const limitMs = Date.now() - t0;
   if (!verdict.ok) {
+    console.log(`analyze: rate limited scope=${verdict.scope} limit_ms=${limitMs}`);
     return NextResponse.json(
       { error: limitMessage(verdict) },
       { status: 429, headers: { "Retry-After": String(verdict.retryAfterSec) } },
@@ -39,7 +42,9 @@ export async function POST(req: Request) {
   }
 
   try {
+    const t1 = Date.now();
     const analysis = await analyzePhoto({ apiKey, model: process.env.GEMINI_MODEL }, parsed);
+    console.log(`analyze: ok limit_ms=${limitMs} gemini_ms=${Date.now() - t1}`);
     if (!analysis.photoUsable) {
       return NextResponse.json(
         { error: analysis.photoNote || "We could not see your face clearly. Try a brighter, front facing photo." },
@@ -48,6 +53,8 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ analysis, recommendation: buildRecommendation(analysis) });
   } catch (err) {
+    // Timings and error kind only. Never the photo or the visitor's IP.
+    console.log(`analyze: failed limit_ms=${limitMs} kind=${err instanceof Error ? err.name : "unknown"}`);
     if (err instanceof AnalysisError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
